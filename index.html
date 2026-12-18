@@ -129,6 +129,7 @@ const COLORS = ['#e8251a', '#ff7a1a', '#ffb31a']; // outer → inner
 let units = 'mi';
 let origin = null;
 let reqId = 0;
+let note = ''; // message kept visible after a successful load
 const cache = new Map();
 
 // ---------- map ----------
@@ -183,14 +184,18 @@ $('units').addEventListener('click', () => {
   if (lastResult) showStats(lastResult);
 });
 
-$('locate').addEventListener('click', () => {
-  if (!navigator.geolocation) return status('Location isn’t available in this browser.', true);
-  status('Finding you…');
+// Ask the browser for the current position; calls onFail if denied, unavailable or too slow.
+function locateMe(onFail) {
+  if (!navigator.geolocation) return onFail('Location isn’t available in this browser.');
+  status('Finding your location…');
   navigator.geolocation.getCurrentPosition(
     p => { map.setView([p.coords.latitude, p.coords.longitude], 15); setOrigin(p.coords.latitude, p.coords.longitude); },
-    () => status('Couldn’t get your location. Click the map instead.', true),
-    { enableHighAccuracy: true, timeout: 10000 });
-});
+    err => onFail(err && err.code === 1
+      ? 'Location is turned off for this page. Click the map to drop a pin.'
+      : 'Couldn’t get your location. Click the map to drop a pin.'),
+    { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 });
+}
+$('locate').addEventListener('click', () => locateMe(msg => status(msg, true)));
 
 function syncMinutes() {
   const m = +$('minutes').value;
@@ -221,6 +226,7 @@ $('searchForm').addEventListener('submit', async e => {
 
 // ---------- core ----------
 function setOrigin(lat, lon) {
+  note = '';
   origin = { lat, lon };
   marker.setLatLng([lat, lon]);
   if (!map.hasLayer(marker)) marker.addTo(map);
@@ -252,7 +258,7 @@ async function run() {
     }
     if (id !== reqId) return; // a newer request superseded this one
     draw(fc, times);
-    status('');
+    status(note);
   } catch (err) {
     if (id !== reqId) return;
     status((err && err.message ? err.message : 'Routing failed.') + (key ? '' : ' If this keeps happening, add an OpenRouteService key under “Routing service”.'), true);
@@ -361,7 +367,13 @@ if (h.length >= 2 && h.every(n => isFinite(n))) {
   map.setView([h[0], h[1]], 15);
   setOrigin(h[0], h[1]);
 } else {
-  setOrigin(39.7527, -105.0001); // sample starting pin: Denver Union Station
+  // Start at the viewer's current location; fall back to a sample pin (Denver Union Station).
+  const fallback = msg => {
+    if (!origin) setOrigin(39.7527, -105.0001);
+    note = msg + ' Showing a sample spot for now.';
+    status(note);
+  };
+  locateMe(fallback);
 }
 }
 </script>
