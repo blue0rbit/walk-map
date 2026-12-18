@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walking distance map</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+  --bg:light-dark(#ffffff,#16191c);--panel:light-dark(#eef1f3,#1f2327);--line:light-dark(#d5dbe0,#33393f);
+  --ink:light-dark(#121417,#eef1f3);--mute:light-dark(#5b6670,#9aa4ad);--acc:#e8251a;--acc2:#ff7a1a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;display:grid;grid-template-columns:340px minmax(0,1fr);overflow:hidden}
+h1{font:700 26px/1.1 "Inter Tight",Inter,sans-serif;margin:0 0 4px}
+p{margin:0}
+.mute{color:var(--mute);font-size:14px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+@media (max-width:760px){body{grid-template-columns:1fr;grid-template-rows:55vh minmax(0,1fr);overflow:auto}#map{grid-row:1}aside{grid-row:2;border-right:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+
+<style>
+aside{background:var(--panel);border-right:1px solid var(--line);padding:20px 18px;overflow-y:auto;display:flex;flex-direction:column;gap:18px}
+label,.lbl{font-weight:600;font-size:14px;display:block;margin-bottom:6px}
+input[type=text],input[type=number],input[type=password],select{font:16px Inter,sans-serif;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:44px}
+input:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid var(--acc2);outline-offset:2px}
+button{font:600 15px Inter,sans-serif;min-height:44px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.on{background:var(--acc);border-color:var(--acc);color:#fff}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.big{font:700 52px/1 "Inter Tight",sans-serif;color:var(--acc)}
+.big small{font-size:18px;color:var(--ink);font-weight:600;margin-left:6px}
+input[type=range]{width:100%;accent-color:var(--acc);height:32px}
+.presets button{flex:1;min-width:48px;padding:0 6px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.stat{background:var(--bg);border-radius:10px;padding:10px 12px}
+.stat b{display:block;font:700 22px/1.2 "Inter Tight",sans-serif}
+.stat span{font-size:13px;color:var(--mute)}
+#status{font-size:14px;min-height:21px}
+#status.err{color:var(--acc)}
+#results{list-style:none;margin:6px 0 0;padding:0;background:var(--bg);border-radius:8px;overflow:hidden}
+#results li button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;font-weight:500;font-size:14px;padding:10px 12px;min-height:44px;line-height:1.3}
+details{font-size:14px}
+summary{cursor:pointer;font-weight:600;min-height:32px}
+.chk{display:flex;gap:10px;align-items:center;font-weight:500;font-size:15px;min-height:36px;margin:0;cursor:pointer}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:13px}
+.legend i{display:inline-block;width:14px;height:14px;border-radius:3px;vertical-align:-2px;margin-right:5px}
+</style>
+<aside>
+  <div>
+    <h1>Walking distance map</h1>
+    <p class="mute">Click anywhere on the map (or search) to drop a pin. The shaded area is everywhere you can reach on foot along real streets and paths.</p>
+  </div>
+
+  <form id="searchForm">
+    <label for="q">Find a place</label>
+    <div class="row" style="flex-wrap:nowrap">
+      <input id="q" type="text" placeholder="Address, landmark or city" autocomplete="off">
+      <button type="submit">Go</button>
+    </div>
+    <ul id="results"></ul>
+  </form>
+
+  <div>
+    <span class="lbl">Walking time</span>
+    <div class="big"><span id="minOut">10</span><small>min</small></div>
+    <input id="minutes" type="range" min="1" max="60" step="1" value="10" aria-label="Walking minutes">
+    <div class="row presets" id="presets"></div>
+  </div>
+
+  <div>
+    <label for="speed">Walking pace</label>
+    <select id="speed">
+      <option value="4">Leisurely · 4 km/h (2.5 mph)</option>
+      <option value="5" selected>Average · 5 km/h (3.1 mph)</option>
+      <option value="6">Brisk · 6 km/h (3.7 mph)</option>
+    </select>
+  </div>
+
+  <div>
+    <label class="chk"><input id="rings" type="checkbox" checked> Show inner rings (⅓ and ⅔ of the time)</label>
+    <label class="chk"><input id="crow" type="checkbox"> Compare with a straight-line circle</label>
+  </div>
+
+  <div id="status" role="status" aria-live="polite"></div>
+
+  <div class="stats">
+    <div class="stat"><b id="sArea">–</b><span>Area reachable</span></div>
+    <div class="stat"><b id="sReach">–</b><span>Farthest point</span></div>
+  </div>
+  <div class="legend" id="legend"></div>
+
+  <div class="row">
+    <button id="locate" type="button">Use my location</button>
+    <button id="units" type="button">Units: miles</button>
+  </div>
+
+  <details>
+    <summary>Routing service</summary>
+    <p class="mute" style="margin:6px 0 10px">By default this uses the free public Valhalla server run by FOSSGIS (no key needed). If it's slow or down, paste a free OpenRouteService key and it switches over.</p>
+    <label for="orsKey">OpenRouteService key (optional)</label>
+    <input id="orsKey" type="password" placeholder="Leave blank to use Valhalla" autocomplete="off">
+    <p class="mute" style="margin-top:8px">Free key: <a href="https://openrouteservice.org/dev/#/signup" target="_blank" rel="noopener">openrouteservice.org</a></p>
+  </details>
+
+  <p class="mute" style="font-size:13px">Map data © OpenStreetMap contributors · tiles © Esri / OSM / OpenTopoMap (switch with the layer button on the map) · routing by Valhalla (FOSSGIS) or OpenRouteService. Tip: the page address updates with your pin, so you can bookmark a spot.</p>
+</aside>
+
+<div id="map" style="height:100%;min-height:300px"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const PRESETS = [5, 10, 15, 20, 30];
+const COLORS = ['#e8251a', '#ff7a1a', '#ffb31a']; // outer → inner
+let units = 'mi';
+let origin = null;
+let reqId = 0;
+const cache = new Map();
+
+// ---------- map ----------
+const map = L.map('map', { zoomControl: true }).setView([39.7527, -105.0001], 15);
+// Keyless basemaps. Pick another from the layer button (top right) if one stops loading.
+const esri = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+const BASEMAPS = {
+  'Streets (Esri)': L.tileLayer(esri + 'World_Street_Map/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, USGS, &copy; OpenStreetMap contributors' }),
+  'OpenStreetMap': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors' }),
+  'Satellite (Esri)': L.tileLayer(esri + 'World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+    maxZoom: 19, attribution: 'Tiles &copy; Esri &mdash; Maxar, Earthstar Geographics' }),
+  'Topographic': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', {
+    maxZoom: 17, subdomains: 'abc', attribution: '&copy; OpenStreetMap contributors, SRTM | &copy; <a href="https://opentopomap.org">OpenTopoMap</a>' })
+};
+let baseName = 'Streets (Esri)';
+try { const s = localStorage.getItem('wdm-base'); if (s && BASEMAPS[s]) baseName = s; } catch (e) {}
+BASEMAPS[baseName].addTo(map);
+L.control.layers(BASEMAPS, null, { position: 'topright' }).addTo(map);
+map.on('baselayerchange', e => { try { localStorage.setItem('wdm-base', e.name); } catch (err) {} });
+
+const pinIcon = L.divIcon({
+  className: '',
+  html: '<svg width="30" height="42" viewBox="0 0 30 42"><path d="M15 41C15 41 2 24 2 15a13 13 0 0 1 26 0c0 9-13 26-13 26z" fill="#e8251a" stroke="#fff" stroke-width="2.5"/><circle cx="15" cy="15" r="5" fill="#fff"/></svg>',
+  iconSize: [30, 42], iconAnchor: [15, 41]
+});
+const marker = L.marker([0, 0], { icon: pinIcon, draggable: true, keyboard: true, title: 'Drag to move' });
+const shapes = L.layerGroup().addTo(map);
+let crowCircle = null;
+
+map.on('click', e => setOrigin(e.latlng.lat, e.latlng.lng));
+marker.on('dragend', () => { const p = marker.getLatLng(); setOrigin(p.lat, p.lng); });
+
+// ---------- controls ----------
+$('presets').innerHTML = PRESETS.map(m => `<button type="button" data-m="${m}">${m}</button>`).join('');
+$('presets').addEventListener('click', e => {
+  const m = e.target.dataset.m; if (!m) return;
+  $('minutes').value = m; syncMinutes(); run();
+});
+$('minutes').addEventListener('input', syncMinutes);
+$('minutes').addEventListener('change', run);
+$('speed').addEventListener('change', run);
+$('rings').addEventListener('change', run);
+$('crow').addEventListener('change', drawCrow);
+$('orsKey').addEventListener('change', () => { try { localStorage.setItem('wdm-ors', $('orsKey').value.trim()); } catch (e) {} run(); });
+try { $('orsKey').value = localStorage.getItem('wdm-ors') || ''; } catch (e) {}
+
+$('units').addEventListener('click', () => {
+  units = units === 'mi' ? 'km' : 'mi';
+  $('units').textContent = 'Units: ' + (units === 'mi' ? 'miles' : 'kilometers');
+  if (lastResult) showStats(lastResult);
+});
+
+$('locate').addEventListener('click', () => {
+  if (!navigator.geolocation) return status('Location isn’t available in this browser.', true);
+  status('Finding you…');
+  navigator.geolocation.getCurrentPosition(
+    p => { map.setView([p.coords.latitude, p.coords.longitude], 15); setOrigin(p.coords.latitude, p.coords.longitude); },
+    () => status('Couldn’t get your location. Click the map instead.', true),
+    { enableHighAccuracy: true, timeout: 10000 });
+});
+
+function syncMinutes() {
+  const m = +$('minutes').value;
+  $('minOut').textContent = m;
+  for (const b of $('presets').children) b.classList.toggle('on', +b.dataset.m === m);
+}
+
+// ---------- search (Nominatim) ----------
+$('searchForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const q = $('q').value.trim(); if (!q) return;
+  status('Searching…');
+  try {
+    const r = await fetch('https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&q=' + encodeURIComponent(q));
+    const list = await r.json();
+    if (!list.length) { $('results').innerHTML = ''; return status('No matches. Try adding a city or ZIP.', true); }
+    status('');
+    $('results').innerHTML = list.map((p, i) => `<li><button type="button" data-i="${i}">${esc(p.display_name)}</button></li>`).join('');
+    $('results').onclick = ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      const p = list[+b.dataset.i];
+      $('results').innerHTML = '';
+      map.setView([+p.lat, +p.lon], 15);
+      setOrigin(+p.lat, +p.lon);
+    };
+  } catch (err) { status('Search failed — check your connection.', true); }
+});
+
+// ---------- core ----------
+function setOrigin(lat, lon) {
+  origin = { lat, lon };
+  marker.setLatLng([lat, lon]);
+  if (!map.hasLayer(marker)) marker.addTo(map);
+  run();
+}
+
+function contourTimes() {
+  const m = +$('minutes').value;
+  if (!$('rings').checked || m < 3) return [m];
+  return [...new Set([Math.round(m / 3), Math.round(2 * m / 3), m])].filter(t => t >= 1);
+}
+
+let lastResult = null;
+async function run() {
+  if (!origin) return;
+  try { history.replaceState(null, '', '#' + [origin.lat.toFixed(5), origin.lon.toFixed(5), $('minutes').value].join(',')); } catch (e) {}
+  drawCrow();
+  const times = contourTimes();
+  const speed = +$('speed').value;
+  const key = $('orsKey').value.trim();
+  const ck = [origin.lat.toFixed(5), origin.lon.toFixed(5), times.join('/'), speed, key ? 'ors' : 'val'].join('|');
+  const id = ++reqId;
+  status('Working out walking routes…');
+  try {
+    let fc = cache.get(ck);
+    if (!fc) {
+      fc = key ? await fetchORS(origin, times, speed, key) : await fetchValhalla(origin, times, speed);
+      cache.set(ck, fc);
+    }
+    if (id !== reqId) return; // a newer request superseded this one
+    draw(fc, times);
+    status('');
+  } catch (err) {
+    if (id !== reqId) return;
+    status((err && err.message ? err.message : 'Routing failed.') + (key ? '' : ' If this keeps happening, add an OpenRouteService key under “Routing service”.'), true);
+  }
+}
+
+async function fetchValhalla(o, times, speed) {
+  const body = {
+    locations: [{ lat: o.lat, lon: o.lon }],
+    costing: 'pedestrian',
+    costing_options: { pedestrian: { walking_speed: speed } },
+    contours: times.map(t => ({ time: t })),
+    polygons: true, denoise: 0.3, generalize: 15
+  };
+  const r = await fetch('https://valhalla1.openstreetmap.de/isochrone?json=' + encodeURIComponent(JSON.stringify(body)));
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ? 'Routing server: ' + j.error : 'Routing server returned an error (' + r.status + ').');
+  // normalise: properties.minutes
+  j.features.forEach(f => f.properties.minutes = f.properties.contour);
+  return j;
+}
+
+async function fetchORS(o, times, speed, key) {
+  // ORS foot-walking assumes ~5 km/h; scale time so distance matches the chosen pace
+  const scale = speed / 5;
+  const r = await fetch('https://api.openrouteservice.org/v2/isochrones/foot-walking', {
+    method: 'POST',
+    headers: { 'Authorization': key, 'Content-Type': 'application/json', 'Accept': 'application/geo+json' },
+    body: JSON.stringify({ locations: [[o.lon, o.lat]], range: times.map(t => Math.round(t * 60 * scale)), range_type: 'time', smoothing: 10 })
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error('OpenRouteService: ' + (j.error && (j.error.message || j.error) || r.status));
+  j.features.forEach(f => f.properties.minutes = Math.round(f.properties.value / 60 / scale));
+  return j;
+}
+
+function draw(fc, times) {
+  shapes.clearLayers();
+  const feats = fc.features.slice().sort((a, b) => b.properties.minutes - a.properties.minutes);
+  feats.forEach((f, i) => {
+    const c = COLORS[Math.min(i, COLORS.length - 1)];
+    L.geoJSON(f, {
+      interactive: false,
+      style: { color: c, weight: i === 0 ? 3 : 1.5, opacity: 0.9, fillColor: c, fillOpacity: i === 0 ? 0.18 : 0.14 }
+    }).addTo(shapes);
+  });
+  $('legend').innerHTML = feats.length > 1
+    ? feats.map((f, i) => `<span><i style="background:${COLORS[Math.min(i, 2)]}"></i>${f.properties.minutes} min</span>`).join('')
+    : '';
+  const outer = feats[0];
+  lastResult = outer;
+  showStats(outer);
+  if (outer) {
+    const b = L.geoJSON(outer).getBounds();
+    if (!map.getBounds().contains(b)) map.fitBounds(b, { padding: [30, 30] });
+  }
+}
+
+function showStats(f) {
+  if (!f) return;
+  const polys = f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.type === 'MultiPolygon' ? f.geometry.coordinates : [];
+  let m2 = 0, far = 0;
+  for (const poly of polys) {
+    poly.forEach((ring, k) => { m2 += (k ? -1 : 1) * Math.abs(ringArea(ring)); });
+    for (const [lon, lat] of poly[0]) far = Math.max(far, hav(origin.lat, origin.lon, lat, lon));
+  }
+  if (units === 'mi') {
+    $('sArea').textContent = (m2 / 2589988.11).toFixed(2) + ' sq mi';
+    $('sReach').textContent = (far / 1609.344).toFixed(2) + ' mi';
+  } else {
+    $('sArea').textContent = (m2 / 1e6).toFixed(2) + ' km²';
+    $('sReach').textContent = (far / 1000).toFixed(2) + ' km';
+  }
+}
+
+function drawCrow() {
+  if (crowCircle) { map.removeLayer(crowCircle); crowCircle = null; }
+  if (!origin || !$('crow').checked) return;
+  const meters = (+$('speed').value * 1000 / 60) * +$('minutes').value;
+  crowCircle = L.circle([origin.lat, origin.lon], { radius: meters, color: '#5b6670', weight: 2, dashArray: '6 6', fill: false, interactive: false }).addTo(map);
+}
+
+// ---------- geometry helpers ----------
+const R = 6378137, rad = d => d * Math.PI / 180;
+function ringArea(ring) { // spherical excess approximation (m²)
+  let a = 0;
+  for (let i = 0; i < ring.length - 1; i++) {
+    const [x1, y1] = ring[i], [x2, y2] = ring[i + 1];
+    a += rad(x2 - x1) * (2 + Math.sin(rad(y1)) + Math.sin(rad(y2)));
+  }
+  return a * R * R / 2;
+}
+function hav(lat1, lon1, lat2, lon2) {
+  const dLat = rad(lat2 - lat1), dLon = rad(lon2 - lon1);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLon / 2) ** 2;
+  return 2 * 6371008.8 * Math.asin(Math.sqrt(h));
+}
+function esc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function status(msg, err) { $('status').textContent = msg; $('status').className = err ? 'err' : ''; }
+
+// ---------- start ----------
+syncMinutes();
+const h = location.hash.slice(1).split(',').map(Number);
+if (h.length >= 2 && h.every(n => isFinite(n))) {
+  if (h[2] >= 1 && h[2] <= 60) { $('minutes').value = h[2]; syncMinutes(); }
+  map.setView([h[0], h[1]], 15);
+  setOrigin(h[0], h[1]);
+} else {
+  setOrigin(39.7527, -105.0001); // sample starting pin: Denver Union Station
+}
+}
+</script>
+</body>
+</html>
