@@ -105,6 +105,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
   <div class="row">
     <button id="locate" type="button">Use my location</button>
     <button id="units" type="button">Units: miles</button>
+    <button id="share" type="button">Share this spot</button>
   </div>
 
   <details>
@@ -115,7 +116,7 @@ summary{cursor:pointer;font-weight:600;min-height:32px}
     <p class="mute" style="margin-top:8px">Free key: <a href="https://openrouteservice.org/dev/#/signup" target="_blank" rel="noopener">openrouteservice.org</a></p>
   </details>
 
-  <p class="mute" style="font-size:13px">Map data © OpenStreetMap contributors · tiles © Esri / OSM / OpenTopoMap (switch with the layer button on the map) · routing by Valhalla (FOSSGIS) or OpenRouteService. Tip: the page address updates with your pin, so you can bookmark a spot.</p>
+  <p class="mute" style="font-size:13px">Map data © OpenStreetMap contributors · tiles © Esri / OSM / OpenTopoMap (switch with the layer button on the map) · routing by Valhalla (FOSSGIS) or OpenRouteService. Tip: “Share this spot” makes a link that opens on your pin and walking time.</p>
 </aside>
 
 <div id="map" style="height:100%;min-height:300px"></div>
@@ -197,6 +198,19 @@ function locateMe(onFail) {
 }
 $('locate').addEventListener('click', () => locateMe(msg => status(msg, true)));
 
+$('share').addEventListener('click', async () => {
+  if (!origin) return status('Drop a pin first.', true);
+  const url = location.href.split('#')[0] + '#' + [origin.lat.toFixed(5), origin.lon.toFixed(5), $('minutes').value].join(',');
+  try {
+    if (navigator.share) { await navigator.share({ title: 'Walking distance map', url }); return; }
+    await navigator.clipboard.writeText(url);
+    status('Link copied.');
+  } catch (e) {
+    if (e && e.name === 'AbortError') return; // closed the share sheet
+    status('Copy this link: ' + url);
+  }
+});
+
 function syncMinutes() {
   const m = +$('minutes').value;
   $('minOut').textContent = m;
@@ -242,7 +256,6 @@ function contourTimes() {
 let lastResult = null;
 async function run() {
   if (!origin) return;
-  try { history.replaceState(null, '', '#' + [origin.lat.toFixed(5), origin.lon.toFixed(5), $('minutes').value].join(',')); } catch (e) {}
   drawCrow();
   const times = contourTimes();
   const speed = +$('speed').value;
@@ -362,7 +375,9 @@ function status(msg, err) { $('status').textContent = msg; $('status').className
 // ---------- start ----------
 syncMinutes();
 const h = location.hash.slice(1).split(',').map(Number);
-if (h.length >= 2 && h.every(n => isFinite(n))) {
+const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+if (location.hash) { try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {} }
+if (!standalone && h.length >= 2 && h.every(n => isFinite(n))) {
   if (h[2] >= 1 && h[2] <= 60) { $('minutes').value = h[2]; syncMinutes(); }
   map.setView([h[0], h[1]], 15);
   setOrigin(h[0], h[1]);
